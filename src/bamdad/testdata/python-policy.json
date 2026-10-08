@@ -1,0 +1,11 @@
+{
+  "identity": {
+    "url": "https://example.com",
+    "public_key": "J8FimIcv1yCMWK+CyVLoi3lvAP6U81+IdpQmfZItJNE=",
+    "device_id": "interop-device"
+  },
+  "envelope": {
+    "payload": "eyJkZXZpY2VfaWQiOiJpbnRlcm9wLWRldmljZSIsIm9wdGlvbnMiOnsiZW5hYmxlLWtleWJvYXJkIjoiTiIsIm9uZS13YXktZmlsZS10cmFuc2ZlciI6IlkifSwicGFzc3dvcmQiOm51bGwsInJldmlzaW9uIjo3LCJzY2hlbWEiOjF9",
+    "signature": "HRPPwmV2jwtewc0jHJREDcyzl3eyU+2m1eR1I5pZGsw96gPyWpVZUIQL+69lTWDpKyoQKzDw5fiR95NiwdJJDQ=="
+  }
+}

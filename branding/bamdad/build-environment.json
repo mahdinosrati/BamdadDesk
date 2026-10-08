@@ -1,0 +1,10 @@
+{
+  "RustCargo": true,
+  "Flutter": true,
+  "Python": true,
+  "Nasm": true,
+  "HbbCommonManifest": true,
+  "Vcpkg": true,
+  "VisualStudioInstaller": true,
+  "NativeLibraries": true
+}
