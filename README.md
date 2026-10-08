@@ -7,6 +7,7 @@ Customized Windows remote desktop client and bilingual organization management p
 - [Install and operate the management panel](docs/bamdad/PANEL.fa.md)
 - [Validation, changed paths and pilot limitations](docs/bamdad/VALIDATION.md)
 - [Panel source and English setup guide](bamdad-control/README.md)
+- [Download the managed pilot EXE and installer](https://github.com/mahdinosrati/BamdadDesk/releases/tag/v1.5.1-pilot.1) (repository access required)
 
 The panel manages enrolled Windows clients, access policies, administrators and client releases. It complements existing hbbs/hbbr servers. This release is a pilot: real HTTPS enrollment, remote sessions and update installation still require acceptance testing. No production server is deployed by downloading this source.
 
