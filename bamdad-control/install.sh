@@ -25,6 +25,8 @@ read -r -p 'GitHub repository HTTPS URL (without credentials): ' bamdad_repo </d
 [[ "$bamdad_repo" =~ ^https://github.com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+(\.git)?$ ]] || { echo 'Expected a GitHub repository URL without tokens.'; exit 1; }
 read -r -p 'Release tag or full commit SHA: ' bamdad_ref </dev/tty
 [[ "$bamdad_ref" =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ && "$bamdad_ref" != *..* ]] || { echo 'Invalid release reference'; exit 1; }
+read -r -s -p 'GitHub read-only token for a private repository (blank = existing Git authentication): ' BAMDAD_INSTALL_GITHUB_TOKEN </dev/tty
+printf '\n'
 apt-get update
 apt-get install -y ca-certificates curl git dnsutils
 if ! getent ahosts "$bamdad_domain" >/dev/null; then echo 'DNS name does not resolve; create its A/AAAA records first.'; exit 1; fi
@@ -56,8 +58,27 @@ fi
 docker compose version >/dev/null || { echo 'Existing Docker lacks Compose v2. Install its matching Compose plugin before retrying.'; exit 1; }
 systemctl enable --now docker
 install -d -m 0755 /opt/bamdaddesk-control
-git clone --filter=blob:none --no-checkout "$bamdad_repo" "$bamdad_source"
-git -C "$bamdad_source" fetch origin "$bamdad_ref"
+if [[ -n "$BAMDAD_INSTALL_GITHUB_TOKEN" ]]; then
+  export BAMDAD_INSTALL_GITHUB_TOKEN
+  bamdad_askpass=$(mktemp /tmp/bamdad-git-askpass.XXXXXX)
+  trap 'rm -f -- "$bamdad_askpass"; unset BAMDAD_INSTALL_GITHUB_TOKEN' EXIT
+  cat > "$bamdad_askpass" <<'ASKPASS'
+#!/usr/bin/env bash
+case "$1" in
+  *Username*) printf '%s\n' x-access-token ;;
+  *) printf '%s\n' "$BAMDAD_INSTALL_GITHUB_TOKEN" ;;
+esac
+ASKPASS
+  chmod 700 "$bamdad_askpass"
+  git -c credential.helper= -c core.askPass="$bamdad_askpass" clone --filter=blob:none --no-checkout "$bamdad_repo" "$bamdad_source"
+  git -c credential.helper= -c core.askPass="$bamdad_askpass" -C "$bamdad_source" fetch origin "$bamdad_ref"
+  rm -f -- "$bamdad_askpass"
+  unset BAMDAD_INSTALL_GITHUB_TOKEN
+  trap - EXIT
+else
+  git clone --filter=blob:none --no-checkout "$bamdad_repo" "$bamdad_source"
+  git -C "$bamdad_source" fetch origin "$bamdad_ref"
+fi
 git -C "$bamdad_source" checkout --detach FETCH_HEAD
 cd "$bamdad_source/bamdad-control"
 [[ -f compose.yaml && -f requirements.lock ]] || { echo 'Release does not contain the control panel.'; exit 1; }

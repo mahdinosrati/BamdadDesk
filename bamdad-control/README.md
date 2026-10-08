@@ -51,7 +51,7 @@ After the repository is published, replace the placeholders with that repository
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/OWNER/REPO/TAG/bamdad-control/install.sh -o /tmp/bamdad-install.sh && sudo bash /tmp/bamdad-install.sh
 ```
 
-The placeholder URL is **not a published download URL**. GitHub publication is a separate step. For private repositories, clone with your existing Git authentication and run `sudo bash bamdad-control/install.sh`; use an SSH/local authenticated deployment workflow instead of embedding a PAT in a URL. The current initial installer clones HTTPS repositories and does not provision Git credentials.
+For the private `mahdinosrati/BamdadDesk` repository, download the `install.sh` release asset from an authenticated browser, transfer it to the server and run `sudo bash install.sh`. Enter repository `https://github.com/mahdinosrati/BamdadDesk.git` and release `v1.5.1-pilot.1`. The installer prompts secretly for an optional read-only GitHub token; scope a fine-grained token to this repository with Contents: Read. A temporary askpass helper reads it from the process environment; the token is not embedded in the URL, saved in Git configuration or written into that helper. It is discarded after clone/fetch. Blank input uses existing Git authentication. Private repositories cannot use the unauthenticated curl example above.
 
 ## Enrollment
 
