@@ -29,7 +29,7 @@ const messages = {
   click:['Manual acceptance','پذیرش دستی'],'password-click':['Password + manual acceptance','رمز + پذیرش دستی'],custom:['Custom permissions','دسترسی سفارشی']
 };
 let language = localStorage.getItem('bamdad-language') === 'fa' ? 'fa' : 'en';
-let user = null, csrf = '', view = 'devices', catalog = [], allPermissions = [], groups = [], devices = [], revision = 1;
+let user = null, csrf = '', view = 'dashboard', catalog = [], allPermissions = [], groups = [], devices = [], revision = 1;
 const $ = s => document.querySelector(s);
 const t = key => messages[key]?.[language === 'fa' ? 1 : 0] || key;
 function el(tag, attrs = {}, ...children) {
@@ -81,17 +81,17 @@ async function start() {
 $('#login-form').addEventListener('submit',async event=>{event.preventDefault();const form=event.currentTarget;const submit=form.querySelector('button[type=submit]');submit.disabled=true;try{await send('/login',{username:form.username.value,password:form.password.value});form.password.value='';await start();}catch(e){notice(e.message,true);}finally{submit.disabled=false;}});
 $('#logout').addEventListener('click',async()=>{try{await send('/logout',{});showLogin();}catch(e){notice(e.message,true);}});
 function navigation() {
-  const items=[['devices','devices.read'],['policies','policies.write'],['groups','devices.read'],['enrollment','enrollment.write'],['releases','releases.read'],['admins','admins.write'],['audit','audit.read']].filter(([,p])=>can(p));
+  const items=[['dashboard','devices.read'],['devices','devices.read'],['connections','audit.read'],['policies','policies.write'],['groups','devices.read'],['enrollment','enrollment.write'],['releases','releases.read'],['admins','admins.write'],['audit','audit.read']].filter(([,p])=>can(p));
   if (!items.some(([key])=>key===view)) view=items[0]?.[0]||'';
   $('#navigation').replaceChildren(...items.map(([key])=>el('button',{class:view===key?'active':'',onclick:()=>{view=key;navigation();loadView();}},t(key))));
 }
 async function loadView() {
   $('#content').replaceChildren(el('p',{class:'muted'},t('loading')));
-  try {await ({devices:renderDevices,policies:renderPolicies,groups:renderGroups,enrollment:renderEnrollment,releases:renderReleases,admins:renderAdmins,audit:renderAudit}[view]||(()=>$('#content').replaceChildren(empty())))();}
+  try {await ({dashboard:renderDashboard,connections:renderConnections,devices:renderDevices,policies:renderPolicies,groups:renderGroups,enrollment:renderEnrollment,releases:renderReleases,admins:renderAdmins,audit:renderAudit}[view]||(()=>$('#content').replaceChildren(empty())))();}
   catch(e){$('#content').replaceChildren(el('div',{class:'notice-inline'},e.message));notice(e.message,true);}
 }
 async function fetchGroups(){groups=can('devices.read')?await api('/groups'):[];}
-const groupOptions=()=>[['',t('none')],...groups.map(g=>[g.id,g.name])];
+const groupOptions=()=>[...(user.groups===null?[['',t('none')]]:[]),...groups.map(g=>[g.id,g.name])];
 async function renderDevices() {
   const result=await api('/devices');devices=result.devices;revision=result.revision;await fetchGroups();
   const now=Date.now()/1000, online=devices.filter(d=>d.active&&now-d.last_seen<150).length;
@@ -104,22 +104,23 @@ async function renderDevices() {
       el('td',{},groups.find(g=>g.id===d.group_id)?.name||t('none')),el('td',{class:'ltr'},d.version),
       el('td',{},badge(!d.active?'disabled':now-d.last_seen<150?'online':'offline',d.active&&now-d.last_seen<150?'':'offline')),
       el('td',{},badge(d.error?'error':d.applied===revision?'applied':'waiting',d.error?'error':d.applied===revision?'':'pending')),
-      el('td',{},date(d.last_seen)),el('td',{},can('devices.write')?button('edit',()=>deviceDialog(d),true):'')))):empty('emptyDevices','emptyDevicesHint'));
+      el('td',{},date(d.last_seen)),el('td',{},button('details',()=>renderDeviceDetails(d.id),true),can('devices.write')?button('edit',()=>deviceDialog(d),true):'')))):empty('emptyDevices','emptyDevicesHint'));
   };search.addEventListener('input',draw);draw();
   $('#content').replaceChildren(heading('overview','devicesHint',button('refresh',loadView,true)),stats,el('section',{class:'card'},el('div',{class:'toolbar'},search,el('span',{class:'spacer'}),el('span',{class:'muted small'},t('policy')+' #'+revision)),results));
 }
 function deviceDialog(device){
   const group=select(groupOptions(),device.group_id),active=input('active','checkbox');active.checked=Boolean(device.active);
-  modal(el('h2',{},device.name),el('p',{class:'ltr muted'},device.id),field('group',group),el('label',{class:'check'},active,t('active')),device.error?el('p',{class:'notice-inline'},device.error):el('span'),el('div',{class:'actions'},button('save',async()=>{try{await send('/devices/'+device.id,{group_id:group.value,active:active.checked},'PUT');$('#dialog').close();await renderDevices();notice(t('saved'));}catch(e){notice(e.message,true);}})));
+  modal(el('h2',{},device.name),el('p',{class:'ltr muted'},device.id),field('group',group),el('label',{class:'check'},active,t('managementState')),el('p',{class:'muted small'},t('managementHint')),device.error?el('p',{class:'notice-inline'},device.error):el('span'),el('div',{class:'actions'},button('save',async()=>{try{await send('/devices/'+device.id,{group_id:group.value,active:active.checked},'PUT');$('#dialog').close();await renderDevices();notice(t('saved'));}catch(e){notice(e.message,true);}})));
 }
 async function renderGroups(){
   await fetchGroups();const name=input('name');name.required=true;name.maxLength=100;
   const form=el('form',{class:'toolbar',onsubmit:async e=>{e.preventDefault();try{await send('/groups',{name:name.value.trim()});await renderGroups();notice(t('saved'));}catch(e){notice(e.message,true);}}},name,el('button',{type:'submit'},t('addGroup')));name.placeholder=t('groupName');
-  $('#content').replaceChildren(heading('groups','groupsHint'),el('section',{class:'card'},can('devices.write')?form:null,groups.length?table(['name',''],groups.map(g=>el('tr',{},el('td',{},g.name),el('td',{class:'ltr muted'},g.id)))):empty()));
+  $('#content').replaceChildren(heading('groups','groupsHint'),el('section',{class:'card'},can('devices.write')&&user.groups===null?form:null,groups.length?table(['name',''],groups.map(g=>el('tr',{},el('td',{},g.name),el('td',{class:'ltr muted'},g.id)))):empty()));
 }
 async function renderPolicies(){
   await fetchGroups();if(can('devices.read')) devices=(await api('/devices')).devices;
-  const scope=select([['global',t('global')],...groups.map(g=>['group:'+g.id,t('group')+': '+g.name]),...devices.map(d=>['device:'+d.id,t('devices')+': '+d.name])]);
+  const scope=select([...(user.groups===null?[['global',t('global')]]:[]),...groups.map(g=>['group:'+g.id,t('group')+': '+g.name]),...devices.map(d=>['device:'+d.id,t('devices')+': '+d.name])]);
+  if(!scope.options.length){$('#content').replaceChildren(heading('policies','policiesHint'),empty('noScope'));return;}
   const editor=el('div');
   const load=async()=>{try{
     const policy=await api('/policies/'+encodeURIComponent(scope.value));const values=new Map();
@@ -156,17 +157,64 @@ async function renderReleases(){
   $('#content').replaceChildren(heading('releases','releaseHint'),el('div',{class:'notice-inline'},t('releaseNote')),can('releases.write')?form:el('span'),el('section',{class:'card'},rows.length?table(['version','size','status','SHA256',''],rows):empty()));
 }
 async function renderAdmins(){
+  await fetchGroups();
   const admins=await api('/admins');$('#content').replaceChildren(heading('admins','adminHint',button('addAdmin',()=>adminDialog())),el('section',{class:'card'},table(['username','permissions','status',''],admins.map(a=>el('tr',{},el('td',{},a.username),el('td',{},a.permissions.length+' / '+allPermissions.length),el('td',{},badge(a.active?'active':'disabled',a.active?'':'offline')),el('td',{},button('edit',()=>adminDialog(a),true)))))));
 }
 function adminDialog(admin){
+  const globalScope=input('global-scope','checkbox');globalScope.checked=admin?admin.groups===null:true;
+  const groupChecks=groups.map(g=>{const box=input('group-'+g.id,'checkbox');box.checked=Boolean(admin?.groups?.includes(g.id));return [g,box];});
   const username=input('username','text',admin?.username||'');username.required=true;username.maxLength=80;username.disabled=Boolean(admin);
   const password=input('password','password');password.required=!admin;password.minLength=12;password.maxLength=256;password.autocomplete='new-password';
   const checks=allPermissions.map(p=>{const box=input(p,'checkbox');box.checked=Boolean(admin?.permissions.includes(p));return [p,box];});
   const active=input('active','checkbox');active.checked=admin?Boolean(admin.active):true;
   modal(el('h2',{},t(admin?'edit':'addAdmin')),el('form',{class:'form-grid',onsubmit:async e=>{e.preventDefault();try{const permissions=checks.filter(([,box])=>box.checked).map(([p])=>p);
-    if(admin)await send('/admins/'+admin.id,{permissions,active:active.checked,password:password.value||null},'PUT');else await send('/admins',{username:username.value,password:password.value,permissions});
+    const scopeGroups=globalScope.checked?null:groupChecks.filter(([,box])=>box.checked).map(([g])=>g.id);
+    if(admin)await send('/admins/'+admin.id,{permissions,groups:scopeGroups,active:active.checked,password:password.value||null},'PUT');else await send('/admins',{username:username.value,password:password.value,permissions,groups:scopeGroups});
     $('#dialog').close();if(admin?.id===user.id){showLogin();}else await renderAdmins();notice(t('saved'));
-  }catch(e){notice(e.message,true);}}},field('username',username),field('adminPassword',password),el('div',{},el('h3',{},t('permissions')),checks.map(([p,box])=>el('label',{class:'check'},box,t(p)))),admin?el('label',{class:'check'},active,t('active')):null,el('button',{type:'submit'},t('save'))));
+  }catch(e){notice(e.message,true);}}},field('username',username),field('adminPassword',password),el('h3',{},t('scope')),el('label',{class:'check'},globalScope,t('organizationScope')),el('p',{class:'muted small'},t('scopeHint')),groupChecks.map(([g,box])=>el('label',{class:'check'},box,g.name)),el('div',{},el('h3',{},t('permissions')),checks.map(([p,box])=>el('label',{class:'check'},box,t(p)))),admin?el('label',{class:'check'},active,t('active')):null,el('button',{type:'submit'},t('save'))));
 }
 async function renderAudit(){const rows=await api('/audit');$('#content').replaceChildren(heading('audit','auditHint',button('refresh',loadView,true)),el('section',{class:'card'},rows.length?table(['time','actor','action','target'],rows.map(r=>el('tr',{},el('td',{},date(r.created)),el('td',{},r.actor),el('td',{class:'ltr'},r.action),el('td',{class:'ltr'},r.target)))):empty()));}
+Object.assign(messages,{
+  dashboard:['Overview','داشبورد'],connections:['Connection history','گزارش اتصال‌ها'],details:['Details','جزئیات'],
+  analyticsHint:['Device health and reported connection activity in your permitted groups.','وضعیت دستگاه‌ها و اتصال‌های گزارش‌شده در گروه‌های مجاز شما.'],
+  daily:['Authorized connections · last 14 days · UTC','اتصال‌های تأییدشده در ۱۴ روز اخیر به وقت UTC'],versions:['Client versions','نسخه‌های کلاینت'],groupDistribution:['Devices by group','دستگاه‌ها به تفکیک گروه'],errors:['Devices reporting an error','دستگاه‌های دارای خطا'],
+  noData:['No recorded activity in this period','در این بازه فعالیتی ثبت نشده است'],noScope:['No groups assigned to this administrator','گروهی به این مدیر اختصاص داده نشده است'],
+  organizationScope:['Entire organization','تمام سازمان'],scopeHint:['Uncheck to limit access to selected groups. Scoped admins cannot manage administrators or publish organization-wide releases.','برای محدودکردن دسترسی، تیک تمام سازمان را بردارید و گروه‌ها را انتخاب کنید. مدیر محدود به گروه نمی‌تواند مدیران را تغییر دهد یا نسخهٔ سراسری منتشر کند.'],
+  alias:['Display name','نام نمایشی'],note:['IT notes','یادداشت پشتیبانی'],platform:['Operating system / architecture','سیستم‌عامل و معماری'],reportedUser:['Reported Windows user','کاربر گزارش‌شدهٔ ویندوز'],effective:['Effective policy','سیاست مؤثر'],
+  connect:['Open BamdadDesk','بازکردن BamdadDesk'],connectHint:['Opens the installed desktop client. Remote authentication is still required. This does not start a browser session.','برنامهٔ نصب‌شده را باز می‌کند و احراز هویت ریموت همچنان لازم است. اتصال داخل مرورگر نیست.'],
+  value:['Value','مقدار'],managementState:['Management enrollment enabled','ارتباط مدیریتی دستگاه فعال باشد'],managementHint:['Disabling management stops panel communication; it does not block remote desktop access.','غیرفعال‌کردن مدیریت، ارتباط با پنل را قطع می‌کند؛ دسترسی ریموت دستگاه مسدود نمی‌شود.'],
+  connectionHint:['Events reported by managed Windows services. Missing close events do not prove a session is still active.','رویدادهای گزارش‌شده توسط سرویس‌های مدیریتی ویندوز. نبود رویداد پایان به معنی فعال‌بودن نشست نیست.'],
+  duration:['Observed duration (s)','مدت ثبت‌شده (ثانیه)'],peer:['Reported peer','طرف مقابل گزارش‌شده'],session:['Session','نشست'],opened:['Opened','شروع ارتباط'],authorized:['Authorized','احراز هویت موفق'],closed:['Closed','پایان ارتباط'],
+  identityHint:['Peer names and IDs are client-reported and are not verified panel administrator identities. Events queued in memory can be lost on service restart or extended outage.','نام و شناسهٔ طرف مقابل توسط کلاینت اعلام می‌شوند و هویت تأییدشدهٔ ادمین پنل نیستند. رویدادهای حافظه ممکن است هنگام راه‌اندازی مجدد سرویس یا قطعی طولانی از دست بروند.'],
+  older:['Older events','رویدادهای قدیمی‌تر'],back:['Back to devices','بازگشت به دستگاه‌ها'],'devices.connect':['Launch desktop connections','بازکردن اتصال در برنامه'],
+});
+
+function bars(title, entries){
+  const maximum=Math.max(1,...entries.map(([,count])=>count));
+  return el('section',{class:'card chart-card'},el('h2',{},t(title)),entries.length?el('div',{class:'chart-bars'},entries.map(([label,count])=>el('div',{class:'chart-row'},el('span',{class:'chart-label',title:label},label),el('progress',{max:maximum,value:count,'aria-label':label+': '+count}),el('strong',{},count)))):empty('noData'));
+}
+async function renderDashboard(){
+  const data=await api('/dashboard');
+  const stats=el('div',{class:'stats'},[['total',data.total],['online',data.online],['pending',data.pending],['errors',data.errors]].map(([label,count])=>el('div',{class:'glass stat'},el('span',{class:'label'},t(label)),el('span',{class:'value'},count))));
+  const days=Array.from({length:14},(_,i)=>{const day=new Date(Date.now()-(13-i)*86400000).toISOString().slice(0,10);return [day,data.daily.find(d=>d.day===day)?.count||0];});
+  $('#content').replaceChildren(heading('dashboard','analyticsHint',button('refresh',loadView,true)),stats,el('div',{class:'charts-grid'},data.can_read_connections?bars('daily',days):null,bars('versions',Object.entries(data.versions)),bars('groupDistribution',data.groups.map(g=>[g.name,g.count]))));
+}
+function eventTable(events){return table(['time','devices','action','peer','session','duration'],events.map(e=>el('tr',{},el('td',{},date(e.occurred)),el('td',{},e.device_name||e.device),el('td',{},badge(e.kind,e.kind==='authorized'?'':'offline')),el('td',{},el('strong',{},e.peer_name||'—'),el('div',{class:'ltr small muted'},e.peer_id+' '+e.peer_ip)),el('td',{class:'ltr small',title:e.session_id},e.session_id.slice(-12)),el('td',{class:'ltr'},e.duration_seconds??'—'))));}
+async function renderConnections(before){
+  const data=await api('/connections'+(before?'?before='+before:''));
+  $('#content').replaceChildren(heading('connections','connectionHint',button('refresh',()=>renderConnections(),true)),el('p',{class:'notice-inline'},t('identityHint')),el('section',{class:'card'},data.events.length?eventTable(data.events):empty('noData')),data.next_before?button('older',()=>renderConnections(data.next_before),true):document.createDocumentFragment());
+}
+async function renderDeviceDetails(identifier){
+  try{
+    const data=await api('/devices/'+identifier),d=data.device,m=data.details;await fetchGroups();
+    const info=el('dl',{class:'device-facts'});
+    for(const [label,value] of [['name',d.name],['group',groups.find(g=>g.id===d.group_id)?.name||t('none')],['version',d.version],['platform',m.platform],['reportedUser',m.username],['lastSeen',date(d.last_seen)],['policy',d.applied+' / '+data.policy.revision]]) info.append(el('dt',{},t(label)),el('dd',{},value||'—'));
+    const alias=input('alias','text',m.alias||''),note=el('textarea',{rows:4,maxlength:2000});alias.maxLength=100;note.value=m.note||'';
+    const group=select(groupOptions(),d.group_id),active=input('active','checkbox');active.checked=Boolean(d.active);
+    const save=button('save',async()=>{try{await send('/devices/'+identifier,{group_id:group.value,active:active.checked,alias:alias.value,note:note.value},'PUT');notice(t('saved'));await renderDeviceDetails(identifier);}catch(e){notice(e.message,true);}});
+    const launcher=can('devices.connect')?button('connect',async()=>{try{const result=await send('/devices/'+identifier+'/connect',{});modal(el('h2',{},t('connect')),el('p',{},t('connectHint')),el('a',{href:result.url,class:'launch-link'},t('connect')));}catch(e){notice(e.message,true);}}):null;
+    const options=Object.entries(data.policy.options).map(([key,value])=>el('tr',{},el('td',{},catalog.find(o=>o.key===key)?.[language]||t(key)),el('td',{class:'ltr'},t(value))));
+    $('#content').replaceChildren(heading(m.alias||d.name,'connectHint',button('back',renderDevices,true)),el('div',{class:'device-title'},badge(data.online?'online':'offline',data.online?'':'offline'),el('code',{class:'ltr'},d.rustdesk_id||d.id),launcher),el('div',{class:'details-grid'},el('section',{class:'card'},info,d.error?el('p',{class:'notice-inline'},d.error):null),el('section',{class:'card'},can('devices.write')?el('div',{class:'form-grid'},field('alias',alias),field('note',note),field('group',group),el('label',{class:'check'},active,t('managementState')),el('p',{class:'muted small'},t('managementHint')),save):el('p',{},m.note||'—'))),el('section',{class:'card'},el('h2',{},t('effective')),table(['name','value'],options)),can('audit.read')?el('section',{class:'card'},el('h2',{},t('connections')),data.events.length?eventTable(data.events):empty('noData')):document.createDocumentFragment());
+  }catch(e){notice(e.message,true);}
+}
 applyLanguage();start().catch(()=>showLogin());

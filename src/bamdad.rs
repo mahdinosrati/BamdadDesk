@@ -2,6 +2,7 @@ use base::config::keys;
 use hbb_common::config;
 
 pub mod management;
+pub mod audit;
 
 pub fn configure() {
     *config::APP_NAME.write().unwrap() = "BamdadDesk".to_owned();

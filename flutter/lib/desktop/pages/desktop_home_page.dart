@@ -65,7 +65,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        BamdadGlass(child: buildLeftPane(context)),
+        buildLeftPane(context),
         if (!isIncomingOnly) const VerticalDivider(width: 1),
         if (!isIncomingOnly) Expanded(child: buildRightPane(context)),
       ],
@@ -89,7 +89,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         ),
       Align(
         alignment: Alignment.center,
-        child: bamdadEnabled ? const BamdadBrand() : loadLogo(),
+        child: loadLogo(),
       ),
       buildTip(context),
       if (!isOutgoingOnly) buildIDBoard(context),
@@ -133,7 +133,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       value: gFFI.serverModel,
       child: Container(
         width: isIncomingOnly ? 280.0 : 200.0,
-        color: bamdadEnabled ? Colors.transparent : Theme.of(context).colorScheme.background,
+        color: Theme.of(context).colorScheme.background,
         child: Stack(
           children: [
             Column(

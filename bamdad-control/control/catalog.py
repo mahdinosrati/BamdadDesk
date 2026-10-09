@@ -2,7 +2,7 @@
 import base64
 import re
 
-PERMISSIONS = ["devices.read", "devices.write", "policies.write", "enrollment.write",
+PERMISSIONS = ["devices.read", "devices.write", "devices.connect", "policies.write", "enrollment.write",
                "releases.read", "releases.write", "admins.write", "audit.read"]
 
 BOOL_OPTIONS = {

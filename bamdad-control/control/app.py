@@ -17,6 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from .catalog import PERMISSIONS, catalog, validate_options
 from .body_limit import BodyLimit
 from .storage import PASSWORDS, Store, canonical, digest
+from .scopes import device_in_scope, group_allowed, policy_in_scope, require_global, require_group, set_scope
+from .reporting import router as reporting_router
 
 
 class Model(BaseModel):
@@ -30,12 +32,14 @@ class Login(Model):
 
 class AdminInput(Login):
     permissions: list[str]
+    groups: list[str] | None = None
 
 
 class AdminEdit(Model):
     permissions: list[str]
     active: bool
     password: str | None = Field(default=None, min_length=12, max_length=256)
+    groups: list[str] | None = None
 
 
 class GroupInput(Model):
@@ -45,6 +49,8 @@ class GroupInput(Model):
 class DeviceEdit(Model):
     group_id: str = Field(default="", max_length=40)
     active: bool = True
+    alias: str | None = Field(default=None, max_length=100)
+    note: str | None = Field(default=None, max_length=2000)
 
 
 class EnrollmentInput(Model):
@@ -67,6 +73,8 @@ class Heartbeat(Model):
     rustdesk_id: str = Field(default="", max_length=50)
     applied: int = Field(default=0, ge=0)
     error: str = Field(default="", max_length=200)
+    platform: str = Field(default='', max_length=100)
+    username: str = Field(default='', max_length=100)
 
 
 class PolicyInput(Model):
@@ -91,6 +99,7 @@ def create_app(directory=None, secure=None):
                 admin = current_admin(request)
                 if "releases.write" not in json.loads(admin["permissions"]):
                     raise HTTPException(403, "Permission denied")
+                require_global(admin)
             except HTTPException as exc:
                 return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
@@ -123,6 +132,9 @@ def create_app(directory=None, secure=None):
                              "WHERE s.token=? AND s.expires>? AND a.active=1", (digest(token), int(time.time()))).fetchone()
         if row is None:
             raise HTTPException(401, "Sign in required")
+        with store.connect() as db:
+            scope = db.execute('SELECT groups_json FROM admin_scopes WHERE admin=?', (row['id'],)).fetchone()
+        row = {**dict(row), 'groups': json.loads(scope[0]) if scope else None}
         if request.method not in ("GET", "HEAD"):
             same_origin(request)
             if not secrets.compare_digest(request.headers.get("x-csrf-token", ""), row["csrf"]):
@@ -133,6 +145,8 @@ def create_app(directory=None, secure=None):
         def check(admin=Depends(current_admin)):
             if permission not in json.loads(admin["permissions"]):
                 raise HTTPException(403, "Permission denied")
+            if permission in ('admins.write', 'releases.write'):
+                require_global(admin)
             return admin
         return check
 
@@ -208,7 +222,7 @@ def create_app(directory=None, secure=None):
 
     @app.get("/api/me")
     def me(admin=Depends(current_admin)):
-        return {"id": admin["id"], "username": admin["username"], "permissions": json.loads(admin["permissions"]), "csrf": admin["csrf"]}
+        return {"id": admin["id"], "username": admin["username"], "permissions": json.loads(admin["permissions"]), "csrf": admin["csrf"], 'groups': admin['groups']}
 
     @app.post("/api/logout")
     def logout(request: Request, admin=Depends(current_admin)):
@@ -227,26 +241,34 @@ def create_app(directory=None, secure=None):
         with store.connect() as db:
             rows = db.execute("SELECT id,name,group_id,rustdesk_id,version,last_seen,applied,error,active FROM devices ORDER BY name").fetchall()
             revision = db.execute("SELECT value FROM meta WHERE key='revision'").fetchone()[0]
-        return {"revision": revision, "devices": [dict(row) for row in rows]}
+        return {"revision": revision, "devices": [dict(row) for row in rows if group_allowed(admin, row['group_id'])]}
 
     @app.put("/api/devices/{device_id}")
     def edit_device(device_id: str, body: DeviceEdit, admin=Depends(require("devices.write"))):
         with store.connect() as db:
+            old = device_in_scope(db, admin, device_id)
+            require_group(admin, body.group_id)
             group_exists(db, body.group_id)
             result = db.execute("UPDATE devices SET group_id=?,active=? WHERE id=?", (body.group_id, body.active, device_id))
             if result.rowcount == 0:
                 raise HTTPException(404, "Device not found")
             store.bump(db)
-            store.audit(db, admin["username"], "device.update", device_id)
+            db.execute('INSERT OR IGNORE INTO device_details(device) VALUES (?)', (device_id,))
+            if body.alias is not None:
+                db.execute('UPDATE device_details SET alias=? WHERE device=?', (body.alias, device_id))
+            if body.note is not None:
+                db.execute('UPDATE device_details SET note=? WHERE device=?', (body.note, device_id))
+            store.audit(db, admin["username"], "device.update", device_id, old['group_id'])
         return {"ok": True}
 
     @app.get("/api/groups")
     def groups(admin=Depends(require("devices.read"))):
         with store.connect() as db:
-            return [dict(r) for r in db.execute("SELECT * FROM groups ORDER BY name")]
+            return [dict(r) for r in db.execute("SELECT * FROM groups ORDER BY name") if group_allowed(admin, r['id'])]
 
     @app.post("/api/groups")
     def add_group(body: GroupInput, admin=Depends(require("devices.write"))):
+        require_global(admin)
         identifier = str(uuid.uuid4())
         with store.connect() as db:
             if db.execute("SELECT 1 FROM groups WHERE name=?", (body.name,)).fetchone():
@@ -261,8 +283,9 @@ def create_app(directory=None, secure=None):
         expires = int(time.time()) + body.hours * 3600
         with store.connect() as db:
             group_exists(db, body.group_id)
+            require_group(admin, body.group_id)
             db.execute("INSERT INTO enrollments VALUES (?,?,?,?,?)", (digest(token), body.label, body.group_id, expires, body.uses))
-            store.audit(db, admin["username"], "enrollment.create", body.label)
+            store.audit(db, admin["username"], "enrollment.create", body.label, body.group_id)
         return {"token": token, "expires": expires, "public_key": store.public_key()}
 
     @app.post("/api/agent/enroll")
@@ -276,7 +299,7 @@ def create_app(directory=None, secure=None):
             db.execute("UPDATE enrollments SET remaining=remaining-1 WHERE token=?", (digest(body.token),))
             db.execute("INSERT INTO devices(id,token,name,group_id,version,rustdesk_id) VALUES (?,?,?,?,?,?)",
                        (identifier, digest(token), body.name, row["group_id"], body.version, body.rustdesk_id))
-            store.audit(db, "device", "device.enroll", identifier)
+            store.audit(db, "device", "device.enroll", identifier, row['group_id'])
         return {"device_id": identifier, "token": token, "public_key": store.public_key()}
 
     @app.post("/api/agent/heartbeat")
@@ -287,11 +310,14 @@ def create_app(directory=None, secure=None):
                 raise HTTPException(422, "Unknown policy revision")
             db.execute("UPDATE devices SET name=?,version=?,rustdesk_id=?,last_seen=?,applied=?,error=? WHERE id=?",
                        (body.name, body.version, body.rustdesk_id, int(time.time()), body.applied, body.error, device["id"]))
+            db.execute('INSERT OR IGNORE INTO device_details(device) VALUES (?)', (device['id'],))
+            db.execute('UPDATE device_details SET platform=?,username=? WHERE device=?', (body.platform, body.username, device['id']))
         return store.sign(policy)
 
     @app.get("/api/policies/{scope}")
     def get_policy(scope: str, admin=Depends(require("policies.write"))):
         with store.connect() as db:
+            policy_in_scope(db, admin, scope)
             row = db.execute("SELECT * FROM policies WHERE scope=?", (scope,)).fetchone()
             revision = db.execute("SELECT value FROM meta WHERE key='revision'").fetchone()[0]
         return {"scope": scope, "options": json.loads(row["options"]) if row else {},
@@ -307,6 +333,7 @@ def create_app(directory=None, secure=None):
             raise HTTPException(422, "Choose a password or inherit it")
         with store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            policy_group = policy_in_scope(db, admin, scope)
             kind, _, target = scope.partition(":")
             if scope != "global":
                 table = {"group": "groups", "device": "devices"}.get(kind)
@@ -326,13 +353,14 @@ def create_app(directory=None, secure=None):
             revision = store.bump(db)
             db.execute("INSERT INTO policies VALUES (?,?,?,?) ON CONFLICT(scope) DO UPDATE SET options=excluded.options,password=excluded.password,revision=excluded.revision",
                        (scope, canonical(body.options), password, revision))
-            store.audit(db, admin["username"], "policy.update", scope)
+            store.audit(db, admin["username"], "policy.update", scope, policy_group)
         return {"revision": revision}
 
     @app.get("/api/admins")
     def admins(admin=Depends(require("admins.write"))):
         with store.connect() as db:
-            return [{**dict(r), "permissions": json.loads(r["permissions"])} for r in db.execute("SELECT id,username,permissions,active FROM admins ORDER BY username")]
+            scopes = {r['admin']: json.loads(r['groups_json']) for r in db.execute('SELECT * FROM admin_scopes')}
+            return [{**dict(r), "permissions": json.loads(r["permissions"]), 'groups': scopes.get(r['id'])} for r in db.execute("SELECT id,username,permissions,active FROM admins ORDER BY username")]
 
     @app.post("/api/admins")
     def create_admin(body: AdminInput, admin=Depends(require("admins.write"))):
@@ -345,6 +373,7 @@ def create_app(directory=None, secure=None):
                 raise HTTPException(409, "Username already exists")
             db.execute("INSERT INTO admins(id,username,password,permissions) VALUES (?,?,?,?)",
                        (identifier, body.username, PASSWORDS.hash(body.password), canonical(body.permissions)))
+            set_scope(db, identifier, body.groups, body.permissions)
             store.audit(db, admin["username"], "admin.create", identifier)
         return {"id": identifier}
 
@@ -356,13 +385,16 @@ def create_app(directory=None, secure=None):
             row = db.execute("SELECT * FROM admins WHERE id=?", (identifier,)).fetchone()
             if not row:
                 raise HTTPException(404, "Admin not found")
+            previous_scope = db.execute('SELECT groups_json FROM admin_scopes WHERE admin=?', (identifier,)).fetchone()
+            groups = body.groups if 'groups' in body.model_fields_set else (json.loads(previous_scope[0]) if previous_scope else None)
             remaining = [r for r in db.execute("SELECT id,permissions FROM admins WHERE active=1 AND id!=?", (identifier,))
                          if "admins.write" in json.loads(r["permissions"])]
-            if (not body.active or "admins.write" not in body.permissions) and not remaining:
+            if (not body.active or "admins.write" not in body.permissions or groups is not None) and not remaining:
                 raise HTTPException(409, "At least one active administrator must remain")
             password = PASSWORDS.hash(body.password) if body.password else row["password"]
             db.execute("UPDATE admins SET password=?,permissions=?,active=? WHERE id=?",
                        (password, canonical(body.permissions), body.active, identifier))
+            set_scope(db, identifier, groups, body.permissions)
             db.execute("DELETE FROM sessions WHERE admin=?", (identifier,))
             store.audit(db, admin["username"], "admin.update", identifier)
         return {"ok": True}
@@ -370,7 +402,12 @@ def create_app(directory=None, secure=None):
     @app.get("/api/audit")
     def audit(before: int = 9223372036854775807, admin=Depends(require("audit.read"))):
         with store.connect() as db:
-            return [dict(r) for r in db.execute("SELECT * FROM audit WHERE id<? ORDER BY id DESC LIMIT 200", (before,))]
+            if admin['groups'] is None:
+                rows = db.execute('SELECT * FROM audit WHERE id<? ORDER BY id DESC LIMIT 200', (before,))
+            else:
+                marks = ','.join('?' for _ in admin['groups']) or 'NULL'
+                rows = db.execute(f'SELECT * FROM audit WHERE id<? AND group_id IN ({marks}) ORDER BY id DESC LIMIT 200', (before, *admin['groups']))
+            return [dict(r) for r in rows]
 
     @app.get("/api/releases")
     def releases(admin=Depends(require("releases.read"))):
@@ -439,5 +476,6 @@ def create_app(directory=None, secure=None):
             raise HTTPException(404, "Release not available")
         return FileResponse(store.directory / "releases" / (row["id"] + ".exe"), filename="BamdadDesk-" + row["version"] + ".exe", media_type="application/octet-stream")
 
+    app.include_router(reporting_router(store, require, device_auth, effective_policy))
     app.mount("/", StaticFiles(directory=static, html=True), name="ui")
     return app

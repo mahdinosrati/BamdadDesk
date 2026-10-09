@@ -19,7 +19,7 @@ use std::{
     time::Duration,
 };
 
-const VERSION: &str = "1.5.1";
+const VERSION: &str = "1.6.0";
 const MAX_JSON: usize = 64 * 1024;
 static MANAGED_SALT: Mutex<Option<String>> = Mutex::new(None);
 
@@ -402,6 +402,7 @@ async fn run() -> ResultType<()> {
     let client = reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15)).timeout(Duration::from_secs(180)).build()?;
     let (identity, credentials) = enrollment(&client).await?;
+    super::audit::start(identity.url.clone(), credentials.token.clone(), client.clone());
     let mut applied = 0;
     if let Ok(envelope) = read_json::<Envelope>("policy.json") {
         let policy = validate_policy(&envelope, &identity, 0)?;
@@ -423,7 +424,8 @@ async fn run() -> ResultType<()> {
     loop {
         let result = async {
             let response = client.post(format!("{}/api/agent/heartbeat", identity.url)).bearer_auth(&credentials.token)
-                .json(&serde_json::json!({"name": hostname(), "version": VERSION, "rustdesk_id": Config::get_id(), "applied": applied, "error": error})).send().await?;
+                .json(&serde_json::json!({"name": hostname(), "version": VERSION, "rustdesk_id": Config::get_id(), "applied": applied, "error": error,
+                    "platform": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH), "username": crate::platform::get_active_username()})).send().await?;
             let envelope: Envelope = json_response(response).await?;
             let policy = validate_policy(&envelope, &identity, applied)?;
             if policy.revision != applied {

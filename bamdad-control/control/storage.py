@@ -67,7 +67,21 @@ class Store:
                 CREATE TABLE IF NOT EXISTS releases (
                     id TEXT PRIMARY KEY, version TEXT UNIQUE NOT NULL, sha256 TEXT NOT NULL,
                     size INTEGER NOT NULL, created INTEGER NOT NULL, published INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS admin_scopes (admin TEXT PRIMARY KEY, groups_json TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS device_details (
+                    device TEXT PRIMARY KEY, alias TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+                    platform TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '');
+                CREATE TABLE IF NOT EXISTS connection_events (
+                    id INTEGER PRIMARY KEY, event_id TEXT UNIQUE NOT NULL, device TEXT NOT NULL,
+                    group_id TEXT NOT NULL, session_id TEXT NOT NULL, kind TEXT NOT NULL,
+                    occurred INTEGER NOT NULL, received INTEGER NOT NULL, peer_id TEXT NOT NULL,
+                    peer_name TEXT NOT NULL, peer_ip TEXT NOT NULL, connection_type INTEGER NOT NULL);
+                CREATE INDEX IF NOT EXISTS connection_device_time ON connection_events(device,occurred);
+                CREATE INDEX IF NOT EXISTS connection_group_time ON connection_events(group_id,occurred);
+                CREATE INDEX IF NOT EXISTS connection_session ON connection_events(device,session_id,group_id,kind,occurred);
             ''')
+            if 'group_id' not in {r[1] for r in db.execute('PRAGMA table_info(audit)')}:
+                db.execute("ALTER TABLE audit ADD COLUMN group_id TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def connect(self):
@@ -88,9 +102,9 @@ class Store:
                 "signature": base64.b64encode(self.key.sign(raw)).decode()}
 
     @staticmethod
-    def audit(db, actor, action, target):
-        db.execute("INSERT INTO audit(created,actor,action,target) VALUES (?,?,?,?)",
-                   (int(time.time()), actor, action, target))
+    def audit(db, actor, action, target, group_id=''):
+        db.execute("INSERT INTO audit(created,actor,action,target,group_id) VALUES (?,?,?,?,?)",
+                   (int(time.time()), actor, action, target, group_id))
 
     @staticmethod
     def bump(db):

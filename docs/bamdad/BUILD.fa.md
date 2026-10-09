@@ -102,7 +102,7 @@ python -m venv .bamdad-build/python
 
 قالب preset رمز، `00` به‌علاوهٔ Base64 از SHA256 بایت‌های UTF-8 حاصل از اتصال رمز و salt است. در حالت مستقل رمز محلی بر preset اولویت دارد؛ در حالت مدیریت‌شده، سیاست رمز پنل اولویت دارد. تغییر preset ساخت به‌تنهایی به معنای تغییر رمز تمام دستگاه‌های نصب‌شده نیست.
 
-برای تغییر آیکون مدرن، `branding/bamdad/symbol-v2.png` را جایگزین کنید. نسخه‌های اصلی `logo-square.png` و `logo-horizontal.png` محفوظ‌اند؛ horizontal در بسته‌بندی هم استفاده می‌شود. برای تغییر سایت، مقصد BamdadDesk.ir در `build.ps1`، `display_text` و ویجت برند `flutter/lib/bamdad/theme.dart` را تغییر دهید. شناسه‌های داخلی RustDesk، نام crateها و پروتکل را جست‌وجو/جایگزینی سراسری نکنید.
+برای تغییر آیکون مدرن، `branding/bamdad/symbol-v2.png` را جایگزین کنید. نسخه‌های اصلی `logo-square.png` و `logo-horizontal.png` محفوظ‌اند؛ horizontal در بسته‌بندی هم استفاده می‌شود. برای تغییر سایت، مقصد BamdadDesk.ir در `build.ps1`، `display_text` و متن‌های پنل در `bamdad-control/static/app.js` را تغییر دهید. شناسه‌های داخلی RustDesk، نام crateها و پروتکل را جست‌وجو/جایگزینی سراسری نکنید.
 
 ## ۶. ساخت خروجی
 
