@@ -46,6 +46,13 @@ pub fn start(url: String, token: String, client: reqwest::Client) {
                 }
             }
             if !pending.is_empty() {
+                    let url = match super::management::current_management_url() {
+                        Ok(current) => current,
+                        Err(err) => {
+                            log::trace!("BamdadDesk audit address refresh failed: {}", err);
+                            url.clone()
+                        }
+                    };
                 let result = client.post(format!("{}/api/agent/events", url)).bearer_auth(&token)
                     .timeout(Duration::from_secs(20)).json(&json!({"events": pending})).send().await;
                 match result {

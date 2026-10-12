@@ -74,3 +74,10 @@ Each existing-file change above was inspected for necessity. New logic stays in 
 The previous portable build and the final 1.6.0 portable EXE both displayed a generated temporary password locally with both-password mode and password approval enabled. No password-generation code was changed: the reported dash has not been reproduced under those settings. A dash is expected for permanent-only verification, click-only approval or a stopped remote service. The reporting user's exact approval mode remains to be confirmed. Do not infer the portable build's state from an older installed client. Two-device authentication with the displayed password is still an acceptance test, not claimed here.
 
 Connection events use a bounded memory queue (512 waiting events plus a pending batch). Service restarts or long outages may lose events; missing close events never establish that a session is still active. Peer ID/name are not verified panel-admin identities. Device/group policy permissions control the panel, not manual connections made independently with a valid remote password. No in-browser viewer was added; that feature was explicitly deferred.
+
+## Client 1.7 / Control 1.2 — 2026-10-12
+
+Five native Bamdad module tests passed, including signed management-address validation. Windows release packaging completed. SHA256: B94CB09342D96AED14C89F92559716D8621D09B895BF1119BF157C659901D57E. Public panel CI run 38240095109 passed API, NSIS, Docker, RustDesk restart/key persistence and HTTP/HTTPS-proxy installer checks. No production/test server was contacted. Real Windows service installation and public ACME issuance remain untested.
+
+Regression surface: src/bamdad/management.rs adds signed API migration and refreshes the update endpoint; src/bamdad/audit.rs refreshes the event endpoint. Both are confined to managed Bamdad operation. Cargo.toml, Cargo.lock and flutter/pubspec.yaml update release metadata. No ordinary remote desktop transport or unmanaged runtime path was changed.
+

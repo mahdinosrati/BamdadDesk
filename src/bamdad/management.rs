@@ -19,7 +19,7 @@ use std::{
     time::Duration,
 };
 
-const VERSION: &str = "1.6.0";
+const VERSION: &str = "1.7.0";
 const MAX_JSON: usize = 64 * 1024;
 static MANAGED_SALT: Mutex<Option<String>> = Mutex::new(None);
 
@@ -86,6 +86,53 @@ struct Manifest {
     schema: u32,
     device_id: String,
     release: Option<Release>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManagementAddress {
+    schema: u32,
+    device_id: String,
+    api_url: String,
+}
+
+fn validate_management_address(envelope: &Envelope, identity: &Identity) -> ResultType<String> {
+    let address: ManagementAddress = decode(envelope, identity)?;
+    if address.schema != 1 || address.device_id != identity.device_id {
+        bail!("Management address identity or schema rejected");
+    }
+    validate_url(&address.api_url)?;
+    Ok(address.api_url.trim_end_matches('/').to_owned())
+}
+
+pub(super) fn current_management_url() -> ResultType<String> {
+    let identity: Identity = read_json("identity.json")?;
+    let credentials: Credentials = read_json("private/credentials.json")?;
+    if identity.device_id != credentials.device_id || identity.public_key != credentials.public_key {
+        bail!("Management identity does not match credentials");
+    }
+    validate_url(&identity.url)?;
+    Ok(identity.url)
+}
+
+async fn migrate_management_address(client: &reqwest::Client, identity: &mut Identity, credentials: &Credentials) -> ResultType<()> {
+    let response = client.get(format!("{}/api/agent/management", identity.url))
+        .bearer_auth(&credentials.token).send().await?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND { return Ok(()); }
+    let envelope: Envelope = json_response(response).await?;
+    let destination = validate_management_address(&envelope, identity)?;
+    if destination == identity.url { return Ok(()); }
+    // The old panel authorizes the destination; the new panel must prove the same signing identity.
+    let response = client.get(format!("{}/api/agent/management", destination))
+        .bearer_auth(&credentials.token).send().await?;
+    let proof: Envelope = json_response(response).await?;
+    if validate_management_address(&proof, identity)? != destination {
+        bail!("Destination panel does not confirm the migration address");
+    }
+    let migrated = Identity { url: destination, ..identity.clone() };
+    write_json("identity.json", &migrated)?;
+    *identity = migrated;
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -401,7 +448,7 @@ async fn fetch_release(client: &reqwest::Client, identity: &Identity, credential
 async fn run() -> ResultType<()> {
     let client = reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15)).timeout(Duration::from_secs(180)).build()?;
-    let (identity, credentials) = enrollment(&client).await?;
+    let (mut identity, credentials) = enrollment(&client).await?;
     super::audit::start(identity.url.clone(), credentials.token.clone(), client.clone());
     let mut applied = 0;
     if let Ok(envelope) = read_json::<Envelope>("policy.json") {
@@ -410,11 +457,15 @@ async fn run() -> ResultType<()> {
         applied = policy.revision;
     }
     let mut error = String::new();
-    let update_identity = identity.clone();
+    let mut update_identity = identity.clone();
     let update_credentials = credentials.clone();
     let update_client = client.clone();
     tokio::spawn(async move {
         loop {
+            match current_management_url() {
+                Ok(url) => update_identity.url = url,
+                Err(err) => log::trace!("BamdadDesk update address refresh failed: {}", err),
+            }
             if let Err(err) = fetch_release(&update_client, &update_identity, &update_credentials).await {
                 log::trace!("BamdadDesk update check failed: {}", err);
             }
@@ -441,6 +492,9 @@ async fn run() -> ResultType<()> {
                 error = "Policy verification or application failed".to_owned();
                 hbb_common::throttled_log!(Duration::from_secs(60), warn, "BamdadDesk management check failed: {}", err);
             }
+        }
+        if let Err(err) = migrate_management_address(&client, &mut identity, &credentials).await {
+            log::trace!("BamdadDesk management address migration unavailable: {}", err);
         }
         sleep(Duration::from_secs(60)).await;
     }
@@ -490,6 +544,17 @@ pub fn install_update(expected_version: &str) -> ResultType<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migration_requires_signed_https_address_for_this_device() {
+        let (public, secret) = sign::gen_keypair();
+        let identity = Identity { url: "https://old.example.com".into(), public_key: STANDARD.encode(public.as_ref()), device_id: "device-a".into() };
+        for (device, url, accepted) in [("device-a", "https://new.example.com:8443", true), ("device-b", "https://new.example.com", false), ("device-a", "http://new.example.com", false)] {
+            let payload = serde_json::to_vec(&serde_json::json!({"schema":1,"device_id":device,"api_url":url})).unwrap();
+            let envelope = Envelope { payload: STANDARD.encode(&payload), signature: STANDARD.encode(sign::sign_detached(&payload, &secret).as_ref()) };
+            assert_eq!(validate_management_address(&envelope, &identity).is_ok(), accepted);
+        }
+    }
 
     fn fixture(device: &str, revision: u64, options: serde_json::Value) -> (Envelope, Identity) {
         let (public, secret) = sign::gen_keypair();
