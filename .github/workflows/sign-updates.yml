@@ -1,0 +1,51 @@
+name: Sign BamdadDesk updates
+on:
+  release:
+    types: [published, released, edited]
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency: bamdad-release-signing
+jobs:
+  sign:
+    if: github.event_name == 'workflow_dispatch' || (!github.event.release.prerelease && !github.event.release.draft)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sign stable desktop packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          SIGNER: ${{ secrets.BAMDAD_UPDATE_SIGNER }}
+        shell: bash
+        run: |
+          node <<'JS'
+          const {execFileSync}=require('node:child_process'), crypto=require('node:crypto'), fs=require('node:fs');
+          const {TAG:tag,GITHUB_REPOSITORY:repo,SIGNER}=process.env;
+          if(!/^v?\d+\.\d+\.\d+$/.test(tag)) throw Error('Expected vX.Y.Z');
+          const version=tag.replace(/^v/,'');
+          const gh=(...args)=>execFileSync('gh',args,{encoding:'utf8'});
+          const r=JSON.parse(gh('api','repos/'+repo+'/releases/tags/'+tag));
+          if(r.draft || r.prerelease || r.tag_name!==tag) throw Error('Not stable');
+          const artifacts=[];
+          for(const a of r.assets){
+            const win=/^(?:BamdadGroup|BamdadDesk)(?:-[0-9.]+)?(?:-x86_64)?\.(exe|msi)$/i.exec(a.name);
+            const mac=/^BamdadDesk-[0-9.]+-(aarch64|x86_64)\.dmg$/.exec(a.name);
+            if(!win&&!mac) continue;
+            const platform=win?'windows':'macos',arch=win?'x86_64':mac[1],format=win?win[1].toLowerCase():'dmg';
+            if(artifacts.some(x=>x.arch===arch&&x.format===format)) throw Error('Ambiguous package');
+            if(!/^sha256:[a-f0-9]{64}$/.test(a.digest)||!a.size||a.state!=='uploaded') throw Error('Missing digest');
+            artifacts.push({platform,arch,format,url:a.browser_download_url,file_name:a.name,size:a.size,sha256:a.digest.slice(7)});
+          }
+          if(!artifacts.length) throw Error('No matching desktop package');
+          const key_id='bamdad-1',file='rustdesk-update.json';
+          const data=JSON.stringify({schema_version:1,app:'rustdesk',package_id:'rustdesk',version,release_id:tag,published_at:r.published_at,signature_key_id:key_id,artifacts});
+          const key=crypto.createPrivateKey({key:Buffer.from(SIGNER,'base64'),format:'der',type:'pkcs8'});
+          const signature=crypto.sign(null,Buffer.from('RustDesk update metadata v1\n'+data),key).toString('base64');
+          fs.writeFileSync(file,data);
+          fs.writeFileSync(file+'.sig',JSON.stringify({schema_version:1,algorithm:'ed25519',key_id,signature}));
+          gh('release','upload',tag,file,file+'.sig','-R',repo,'--clobber');
+          JS
